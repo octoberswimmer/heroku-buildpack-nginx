@@ -8,19 +8,31 @@
 set -o pipefail
 # fail harder
 set -eu
-
 NGINX_VERSION=${NGINX_VERSION-1.28.0}
+PCRE_VERSION=${PCRE_VERSION-8.42}
 HEADERS_MORE_VERSION=${HEADERS_MORE_VERSION-0.38}
+LUA_MODULE_VERSION=${LUA_MODULE_VERSION-0.10.13}
+LUA_SRC_VERSION=${LUA_SRC_VERSION-5.1}
+NGX_DEVEL_KIT_VERSION=${NGX_DEVEL_KIT_VERSION-0.2.19}
+ZLIB_VERSION=${ZLIB_VERSION-1.2.11}
 UUID4_VERSION=${UUID4_VERSION-f8f7ff44e6a8c6cf75232ae4b63d011f2f3b34c1}
 
 nginx_tarball_url=https://nginx.org/download/nginx-${NGINX_VERSION}.tar.gz
 headers_more_nginx_module_url=https://github.com/openresty/headers-more-nginx-module/archive/v${HEADERS_MORE_VERSION}.tar.gz
 uuid4_url=https://github.com/cybozu/nginx-uuid4-module/archive/${UUID4_VERSION}.tar.gz
+lua_module_url=https://github.com/openresty/lua-nginx-module/archive/v${LUA_MODULE_VERSION}.tar.gz
+lua_src=http://www.lua.org/ftp/lua-${LUA_SRC_VERSION}.tar.gz
+ngx_devel_kit_module_url=https://github.com/simpl/ngx_devel_kit/archive/v${NGX_DEVEL_KIT_VERSION}.tar.gz
+zlib_url=http://zlib.net/zlib-${ZLIB_VERSION}.tar.gz
 
 temp_dir=$(mktemp -d /tmp/nginx.XXXXXXXXXX)
 
 trap popd EXIT
 pushd "$temp_dir"
+
+#define where lua libs are
+export LUA_LIB=${temp_dir}/nginx-${NGINX_VERSION}/lua-${LUA_SRC_VERSION}/src
+export LUA_INC=${temp_dir}/nginx-${NGINX_VERSION}/lua-${LUA_SRC_VERSION}/src
 
 echo "Downloading $nginx_tarball_url"
 curl -sSL "$nginx_tarball_url" | tar xzv
@@ -30,6 +42,20 @@ curl -sSL "$headers_more_nginx_module_url" | tar xvz -C "nginx-${NGINX_VERSION}"
 
 echo "Downloading $uuid4_url"
 curl -sSL "$uuid4_url" | tar xvz -C "nginx-${NGINX_VERSION}"
+echo "Downloading $lua_module_url"
+(cd nginx-${NGINX_VERSION} && curl -L $lua_module_url | tar xvz )
+
+echo "Downloading $ngx_devel_kit_module_url"
+(cd nginx-${NGINX_VERSION} && curl -L $ngx_devel_kit_module_url | tar xvz )
+echo "Downloading and building $lua_src"
+(
+  cd nginx-${NGINX_VERSION} && curl -L $lua_src | tar xvz
+  cd /${temp_dir}/nginx-${NGINX_VERSION}/lua-${LUA_SRC_VERSION}
+  make linux
+)
+
+echo "Downloading $zlib_url"
+(cd nginx-${NGINX_VERSION} && curl -L $zlib_url | tar xvz )
 
 configure_opts=(
   --with-pcre
@@ -51,6 +77,12 @@ fi
 (
   cd "nginx-${NGINX_VERSION}"
   ./configure \
+    --with-pcre=pcre-${PCRE_VERSION} \
+    --with-zlib=zlib-${ZLIB_VERSION} \
+    --with-http_gzip_static_module \
+    --with-http_realip_module \
+    --with-http_ssl_module \
+    --with-http_geoip_module \
     --prefix=/tmp/nginx \
     "${configure_opts[@]}"
   make install
@@ -65,6 +97,9 @@ fi
     --with-debug \
     --prefix=/tmp/nginx-debug \
     "${configure_opts[@]}"
+    --add-module=${temp_dir}/nginx-${NGINX_VERSION}/headers-more-nginx-module-${HEADERS_MORE_VERSION}
+    --add-module=/${temp_dir}/nginx-${NGINX_VERSION}/ngx_devel_kit-${NGX_DEVEL_KIT_VERSION} \
+    --add-module=/${temp_dir}/nginx-${NGINX_VERSION}/lua-nginx-module-${LUA_MODULE_VERSION}
   make install
 )
 
